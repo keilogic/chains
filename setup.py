@@ -1,9 +1,6 @@
-import os
-import sys
-
 from setuptools import setup
 
-# Project Information 
+# Project Information
 dist_name = 'chains'
 package_name = 'chains'
 description = 'Exploratory Python Chained Generator Project'
@@ -13,8 +10,8 @@ with open('README.rst') as f:
 scripts = ['scripts/netwatch', 'scripts/urlwatch', 'scripts/weird_dns']
 packages = ['chains', 'chains.links', 'chains.sinks', 'chains.sources', 'chains.utils']
 
-requirements = ['pcapy', 'dpkt', 'netifaces']
-test_requirements = []
+requirements = ['dpkt']
+capture_requirements = ['pcapy-ng', 'netifaces']
 
 # Pull in the version from the package
 package = __import__(package_name)
@@ -31,6 +28,9 @@ setup(
       scripts=scripts,
       packages=packages,
       install_requires=requirements,
+      extras_require={
+          'capture': capture_requirements,
+      },
       license='MIT',
       classifiers=[
           'Development Status :: 2 - Pre-Alpha',
@@ -42,6 +42,5 @@ setup(
           'Programming Language :: Python :: 3.6',
           'Programming Language :: Python :: Implementation :: CPython',
           'Programming Language :: Python :: Implementation :: PyPy',
-      ],
-      tests_require=test_requirements
+      ]
 )

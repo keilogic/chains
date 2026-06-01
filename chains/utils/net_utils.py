@@ -1,30 +1,52 @@
 """Network utilities that might be useful"""
 from __future__ import print_function
 
-import sys
 import socket
-import json
 import binascii
-import netifaces
+
+try:
+    import netifaces
+except ImportError:
+    netifaces = None
 
 # Local imports
-from chains.utils import file_utils, compat
+from chains.utils import compat
+
+
+def _get_netifaces():
+    """Return the optional network interface module or raise an install hint."""
+    if netifaces is None:
+        raise ImportError(
+            'Network interface lookup requires netifaces. Install it with '
+            '`pip install chains[capture]`. On Windows, native build tools '
+            'may also be required.'
+        )
+    return netifaces
+
 
 def get_default_interface():
     """Grab the name of the local default network interface"""
-    return netifaces.gateways()['default'][netifaces.AF_INET][1]
+    netifaces_module = _get_netifaces()
+    return netifaces_module.gateways()['default'][netifaces_module.AF_INET][1]
+
 
 def get_ip_address(iface_name):
     """Get the ip address of the named network interface"""
-    return netifaces.ifaddresses(iface_name)[netifaces.AF_INET][0]['addr']
+    netifaces_module = _get_netifaces()
+    return netifaces_module.ifaddresses(iface_name)[netifaces_module.AF_INET][0]['addr']
+
 
 def get_mac_address(iface_name):
     """Get the mac address of the named network interface"""
-    return netifaces.ifaddresses(iface_name)[netifaces.AF_LINK][0]['addr']
+    netifaces_module = _get_netifaces()
+    return netifaces_module.ifaddresses(iface_name)[netifaces_module.AF_LINK][0]['addr']
+
 
 def get_broadcast_address(iface_name):
     """Get the broadcast address of the named network interface"""
-    return netifaces.ifaddresses(iface_name)[netifaces.AF_INET][0]['broadcast']
+    netifaces_module = _get_netifaces()
+    return netifaces_module.ifaddresses(iface_name)[netifaces_module.AF_INET][0]['broadcast']
+
 
 def mac_to_str(address):
     """Convert a MAC address to a readable/printable string
@@ -35,6 +57,7 @@ def mac_to_str(address):
            str: Printable/readable MAC address
     """
     return ':'.join('%02x' % compat.ord(b) for b in address)
+
 
 def str_to_mac(mac_string):
     """Convert a readable string to a MAC address
@@ -47,6 +70,7 @@ def str_to_mac(mac_string):
     sp = mac_string.split(':')
     mac_string = ''.join(sp)
     return binascii.unhexlify(mac_string)
+
 
 def inet_to_str(inet):
     """Convert inet object to a string
@@ -62,6 +86,7 @@ def inet_to_str(inet):
     except ValueError:
         return socket.inet_ntop(socket.AF_INET6, inet)
 
+
 def str_to_inet(address):
     """Convert an a string IP address to a inet struct
 
@@ -76,6 +101,7 @@ def str_to_inet(address):
     except socket.error:
         return socket.inet_pton(socket.AF_INET6, address)
 
+
 def is_internal(ip_address):
     """Determine if the address is an internal ip address
        Note: This is super bad, improve it
@@ -84,6 +110,7 @@ def is_internal(ip_address):
     local_nets = '10.', '172.16.', '192.168.', '169.254', 'fd', 'fe80::'
     return any([ip_address.startswith(local) for local in local_nets])
 
+
 def is_special(ip_address):
     """Determine if the address is SPECIAL
        Note: This is super bad, improve it
@@ -91,6 +118,7 @@ def is_special(ip_address):
     special = {'224.0.0.251': 'multicast_dns',
                'ff02::fb': 'multicast_dns'}
     return special[ip_address] if ip_address in special else False
+
 
 def test_utils():
     """Test the utility methods"""
@@ -105,13 +133,14 @@ def test_utils():
     assert inet_to_str(b'\x91\xfe\xa0\xed') == '145.254.160.237'
     assert str_to_inet('145.254.160.237') == b'\x91\xfe\xa0\xed'
     assert is_internal('10.0.0.1')
-    assert is_internal('222.2.2.2') == False
+    assert is_internal('222.2.2.2') is False
     assert is_special('224.0.0.251')
-    assert is_special('224.0.0.252') == False
+    assert is_special('224.0.0.252') is False
 
     my_iface = get_default_interface()
     print(get_mac_address(my_iface))
     print('Success!')
+
 
 if __name__ == '__main__':
     test_utils()

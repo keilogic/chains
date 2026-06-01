@@ -1,12 +1,27 @@
 """PacketStreamer: Stream packets from a network interface"""
 from __future__ import print_function
 import os
-import pcapy
+
+try:
+    import pcapy
+except ImportError:
+    pcapy = None
 
 # Local imports
 from chains.sources import source
 from chains.utils import file_utils, log_utils
 logger = log_utils.get_logger()
+
+
+def _get_pcapy():
+    """Return the optional packet capture module or raise an install hint."""
+    if pcapy is None:
+        raise ImportError(
+            'Packet capture support requires pcapy-ng. Install it with '
+            '`pip install chains[capture]`. On Windows, native build tools '
+            'and Npcap may also be required.'
+        )
+    return pcapy
 
 
 class PacketStreamer(source.Source):
@@ -25,9 +40,11 @@ class PacketStreamer(source.Source):
         # Call super class init
         super(PacketStreamer, self).__init__()
 
+        pcapy_module = _get_pcapy()
+
         # Check if the interface name was specified, if not set it to the first device
         if not iface_name:
-            devices = pcapy.findalldevs()
+            devices = pcapy_module.findalldevs()
             iface_name = devices[0]
             print('Auto Setting Interface to: {:s}'.format(iface_name))
 
@@ -65,20 +82,22 @@ class PacketStreamer(source.Source):
     def read_interface(self):
         """Read Packets from the packet capture interface"""
 
+        pcapy_module = _get_pcapy()
+
         # Spin up the packet capture
         if self._iface_is_file():
-            self.pcap = pcapy.open_offline(self.iface_name)
+            self.pcap = pcapy_module.open_offline(self.iface_name)
         else:
             try:
                 # self.pcap = pcap.pcap(name=self.iface_name, promisc=True, immediate=True)
                 #   snaplen (maximum number of bytes to capture _per_packet_)
                 #   promiscious mode (1 for true)
                 #   timeout (in milliseconds)
-                self.pcap = pcapy.open_live(self.iface_name, 65536, 1, 0)
+                self.pcap = pcapy_module.open_live(self.iface_name, 65536, 1, 0)
             except OSError:
                 try:
                     logger.warning('Could not get promisc mode, turning flag off')
-                    self.pcap = pcapy.open_live(self.iface_name, 65536, 0, 0)
+                    self.pcap = pcapy_module.open_live(self.iface_name, 65536, 0, 0)
                 except OSError:
                     log_utils.panic('Could no open interface with any options (may need to be sudo)')
 
@@ -110,7 +129,7 @@ class PacketStreamer(source.Source):
         # All done so print out a small report
         try:
             print('Packet stats: %d  received, %d dropped,  %d dropped by interface' % self.pcap.stats())
-        except pcapy.PcapError:
+        except pcapy_module.PcapError:
             print('No stats available...')
 
 
