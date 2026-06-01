@@ -3,7 +3,7 @@ import dpkt
 
 # Local imports
 from chains.links import link
-from chains.utils import file_utils, log_utils, data_utils
+from chains.utils import file_utils, data_utils
 
 
 class TransportMeta(link.Link):
@@ -31,7 +31,7 @@ class TransportMeta(link.Link):
                 item['transport'] = data_utils.make_dict(trans_data)
                 item['transport']['type'] = trans_type
                 item['transport']['flags'] = self._readable_flags(item['transport'])
-                item['transport']['data'] = trans_data['data']
+                item['transport']['data'] = getattr(trans_data, 'data', None)
 
             # All done
             yield item
@@ -39,7 +39,9 @@ class TransportMeta(link.Link):
     @staticmethod
     def _get_transport_type(transport):
         """Give the transport as a string or None if not one"""
-        return transport.__class__.__name__  if transport.__class__.__name__ != 'str' else None
+        if not transport or isinstance(transport, (bytes, bytearray, str)):
+            return None
+        return transport.__class__.__name__
 
     @staticmethod
     def _readable_flags(transport):
@@ -70,6 +72,7 @@ class TransportMeta(link.Link):
             _flag_list.append('psh')
         return _flag_list
 
+
 def test():
     """Test for TransportMeta class"""
     import pprint
@@ -93,6 +96,7 @@ def test():
     # Print out the tags
     for item in tmeta.output_stream:
         pprint.pprint(item)
+
 
 if __name__ == '__main__':
     test()
