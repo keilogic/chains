@@ -9,10 +9,10 @@ import itertools
 # Local imports
 from chains.utils import signal_utils, compat
 from chains.sources import packet_streamer
-from chains.links import packet_meta, reverse_dns, transport_meta, flows, http_meta, tls_meta
+from chains.links import flows, http_meta, packet_meta, reverse_dns, tls_meta, transport_meta
 
 
-def run(iface_name=None, max_packets=10000):
+def run(iface_name=None, max_packets=10000, keylog_path=None):
     """Run the Simple URL Watcher Script"""
 
     # Create the classes
@@ -22,7 +22,7 @@ def run(iface_name=None, max_packets=10000):
     tmeta = transport_meta.TransportMeta()
     fmeta = flows.Flows()
     hmeta = http_meta.HTTPMeta()
-    tlsmeta = tls_meta.TLSMeta()
+    tlsmeta = tls_meta.TLSMeta(keylog_path=keylog_path)
 
     # Set up chain
     meta.link(streamer)
@@ -50,32 +50,55 @@ def run(iface_name=None, max_packets=10000):
                 referer = headers.get('referer') or '-'
                 print(http_output['http']['type'])
                 print('\tPayload Size: %d' % len(http_output['payload']))
-                print('\t%s --> Host: %s \n\tURI: %s \n\tReferer: %s \n\tAgent: %s\n' % 
-                         (http_output['src'], headers['host'], uri, referer, headers['user-agent']))
+                print(
+                    '\t%s --> Host: %s \n\tURI: %s \n\tReferer: %s \n\tAgent: %s\n' %
+                    (http_output['src'], headers['host'], uri, referer, headers['user-agent'])
+                )
 
                 if http_output['http'].get('weird'):
                     print('\tWEIRD %s' % http_output['http']['weird'])
-            else: # Response
+            else:  # Response
                 headers = http_output['http']['data']['headers']
                 uri = headers.get('application-url') or '-'
                 print(http_output['http']['type'])
                 print('\tPayload Size: %d' % len(http_output['payload']))
-                print('\t%s --> %s \n\tURI: %s \n\tHeaders: %s\n' % (http_output['src'], http_output['dst'], uri, repr(headers)))
+                print(
+                    '\t%s --> %s \n\tURI: %s \n\tHeaders: %s\n' %
+                    (http_output['src'], http_output['dst'], uri, repr(headers))
+                )
                 if http_output['http'].get('weird'):
                     print('\tWEIRD %s' % http_output['http']['weird'])
 
         # TLS/HTTPS
         elif tls_output['tls']:
             tls_records = tls_output['tls']['data']['tls_records']
+            decrypted_records = tls_output['tls']['data'].get('decrypted_records') or []
             if tls_output['tls']['type'] == 'TLS_CTS':
                 print('HTTPS_REQUEST')
-                print('\t%s --> %s (%s) tls_records(%d)\n' % (tls_output['src'], tls_output['dst'], tls_output['dst_domain'], len(tls_records)))
+                print('\t%s --> %s (%s) tls_records(%d)\n' % (
+                    tls_output['src'],
+                    tls_output['dst'],
+                    tls_output['dst_domain'],
+                    len(tls_records),
+                ))
             else:
                 print('HTTPS_RESPONSE')
-                print('\t%s (%s) --> %s tls_records(%d)\n' % (tls_output['src'], tls_output['src_domain'], tls_output['dst'], len(tls_records)))
-            #for record in tls_records:
-            #    print repr(record)[:100]+'...'
-            #print
+                print('\t%s (%s) --> %s tls_records(%d)\n' % (
+                    tls_output['src'],
+                    tls_output['src_domain'],
+                    tls_output['dst'],
+                    len(tls_records),
+                ))
+            for record in decrypted_records:
+                print('\tDECRYPTED_TLS_RECORD seq=%s bytes=%d preview=%r\n' % (
+                    record['sequence'],
+                    record['plaintext_len'],
+                    record['plaintext'][:200],
+                ))
+            # for record in tls_records:
+            #     print repr(record)[:100]+'...'
+            # print
+
 
 def test():
     """Test the Simple URL Watcher Script"""
@@ -84,19 +107,33 @@ def test():
     # For the test we grab a file, but if you don't specify a
     # it will grab from the first active interface
     data_path = file_utils.relative_dir(__file__, '../data/https.pcap')
-    run(iface_name = data_path)
+    run(iface_name=data_path)
+
 
 def my_exit():
     """Exit on Signal"""
     print('Goodbye...')
     sys.exit()
 
+
 if __name__ == '__main__':
 
     # Collect args from the command line
     parser = argparse.ArgumentParser()
-    parser.add_argument('-m','--max-packets', type=int, default=10000, help='How many packets to process (0 for infinity)')
-    parser.add_argument('-p','--pcap', type=str, help='Specify a pcap file instead of reading from live network interface')
+    parser.add_argument(
+        '-m',
+        '--max-packets',
+        type=int,
+        default=10000,
+        help='How many packets to process (0 for infinity)',
+    )
+    parser.add_argument(
+        '-p',
+        '--pcap',
+        type=str,
+        help='Specify a pcap file instead of reading from live network interface',
+    )
+    parser.add_argument('-k', '--keylog', type=str, help='NSS SSLKEYLOGFILE for TLS 1.2 AES-GCM decryption')
     args, commands = parser.parse_known_args()
     if commands:
         print('Unrecognized args: %s' % commands)
@@ -104,8 +141,14 @@ if __name__ == '__main__':
         # Pcap file may have a tilde in it
         if args.pcap:
             args.pcap = os.path.expanduser(args.pcap)
+        if args.keylog:
+            args.keylog = os.path.expanduser(args.keylog)
 
         with signal_utils.signal_catcher(my_exit):
-            run(iface_name=args.pcap, max_packets=args.max_packets)
+            run(
+                iface_name=args.pcap,
+                max_packets=args.max_packets,
+                keylog_path=args.keylog,
+            )
     except KeyboardInterrupt:
         print('Goodbye...')

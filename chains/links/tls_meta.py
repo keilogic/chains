@@ -1,20 +1,29 @@
-"""TLSMeta, Pull out HTTP meta data from incoming flow data"""
+"""TLSMeta, Pull out TLS meta data from incoming flow data"""
 from __future__ import print_function
 import dpkt
 
 # Local imports
 from chains.links import link
-from chains.utils import file_utils, data_utils, log_utils
+from chains.utils import file_utils, log_utils, tls_keylog
 logger = log_utils.get_logger()
+
 
 class TLSMeta(link.Link):
     """Pull out application meta data from incoming flow data"""
 
-    def __init__(self):
+    def __init__(self, keylog_path=None, keylog_entries=None):
         """Initialize TLSMeta Class"""
 
         # Call super class init
         super(TLSMeta, self).__init__()
+
+        if keylog_entries is not None:
+            self.keylog_entries = keylog_entries
+        elif keylog_path:
+            self.keylog_entries = tls_keylog.load_keylog_file(keylog_path)
+        else:
+            self.keylog_entries = {}
+        self._tls_sessions = {}
 
         # Set my output
         self.output_stream = self.tls_meta_data()
@@ -39,7 +48,10 @@ class TLSMeta(link.Link):
                         logger.warning('Incomplete TLS record at the end...')
 
                     # Process the TLS records
-                    flow['tls'] = {'type':'TLS_CTS', 'data':{'tls_records': tls_records, 'uri':None, 'headers':None}}
+                    flow['tls'] = {
+                        'type': 'TLS_CTS',
+                        'data': {'tls_records': tls_records, 'uri': None, 'headers': None},
+                    }
                 except (dpkt.dpkt.NeedData, dpkt.dpkt.UnpackError, dpkt.ssl.SSL3Exception):
                     flow['tls'] = None
 
@@ -51,12 +63,68 @@ class TLSMeta(link.Link):
                         logger.warning('Incomplete TLS record at the end...')
 
                     # Process the TLS records
-                    flow['tls'] = {'type':'TLS_STC', 'data':{'tls_records': tls_records, 'uri':None, 'headers':None}}
+                    flow['tls'] = {
+                        'type': 'TLS_STC',
+                        'data': {'tls_records': tls_records, 'uri': None, 'headers': None},
+                    }
                 except (dpkt.dpkt.NeedData, dpkt.dpkt.UnpackError, dpkt.ssl.SSL3Exception):
                     flow['tls'] = None
 
+            if flow['tls']:
+                self._add_keylog_decryption(flow)
+
             # All done
             yield flow
+
+    def _add_keylog_decryption(self, flow):
+        """Attach TLS keylog metadata and decrypted records when possible."""
+
+        handshake = tls_keylog.extract_handshake_metadata(flow['payload'])
+        flow['tls']['data']['handshake'] = tls_keylog.handshake_metadata_for_output(handshake)
+        flow['tls']['data']['decrypted_records'] = []
+
+        if not self.keylog_entries:
+            return
+
+        session = self._session_for_flow(flow)
+        session.update(handshake)
+        if not self._session_ready(session):
+            return
+
+        direction = 'client' if flow['direction'] == 'CTS' else 'server'
+        try:
+            key_material = tls_keylog.key_material_from_keylog(
+                self.keylog_entries,
+                session['client_random'],
+                session['server_random'],
+                session['cipher_suite'],
+            )
+            records = tls_keylog.decrypt_tls12_aes_gcm_records(
+                flow['payload'],
+                key_material,
+                direction,
+            )
+            flow['tls']['data']['decrypted_records'] = tls_keylog.decrypted_records_for_output(records)
+            flow['tls']['data']['cipher_suite'] = key_material['cipher_suite_name']
+        except tls_keylog.TLSKeyLogError as error:
+            logger.warning('TLS keylog decryption skipped: %s', error)
+
+    def _session_for_flow(self, flow):
+        """Return the client/server normalized session metadata dict."""
+
+        if flow['direction'] == 'CTS':
+            session_id = (flow['src'], flow['sport'], flow['dst'], flow['dport'])
+        else:
+            session_id = (flow['dst'], flow['dport'], flow['src'], flow['sport'])
+        return self._tls_sessions.setdefault(session_id, {})
+
+    @staticmethod
+    def _session_ready(session):
+        return (
+            session.get('client_random') and
+            session.get('server_random') and
+            session.get('cipher_suite') is not None
+        )
 
     def ssl_handshake_processing(tls_records):
         """Process a set of TLS records for a SSL handshake
@@ -103,6 +171,7 @@ def test():
         else:
             logger.info('Could not find TLS in Flow:')
             flows.print_flow_info(item)
+
 
 if __name__ == '__main__':
     test()

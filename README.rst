@@ -50,6 +50,19 @@ Want to go to coffee shop and see http(s) requests floating about?
    TLSRecord(length=64, version=771, type=22, data="l\xd0\xce\x96\xf5\x1a\xf8\xcf\xcc\x1...
    TLSRecord(length=560, version=771, type=23, data='\x1d\x942K\xfb\x87\x19v\xba\x13\x14...
 
+TLS key log decryption
+----------------------
+
+``urlwatch`` can use an NSS ``SSLKEYLOGFILE`` to decrypt common TLS 1.2
+AES-GCM application records after the ClientHello and ServerHello have been
+seen in the flow::
+
+   $ urlwatch --pcap captured.pcap --keylog captured.keylog
+
+This supports the ``CLIENT_RANDOM`` key log format used by browsers and tools
+that write ``SSLKEYLOGFILE``. TLS 1.3 traffic-secret reconstruction and full
+cross-flow HTTP request/response pairing are separate follow-up steps.
+
 Documentation
 -------------
 
