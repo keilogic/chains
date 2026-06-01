@@ -91,7 +91,10 @@ class PacketStreamer(source.Source):
         _packets = 0
         while True:
             # Grab the next header and packet buffer
-            header, raw_buf = self.pcap.next()
+            try:
+                header, raw_buf = self.pcap.next()
+            except StopIteration:
+                break
 
             # If we don't get a packet header break out of the loop
             if not header:
