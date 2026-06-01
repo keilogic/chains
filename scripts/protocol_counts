@@ -1,0 +1,50 @@
+#!/usr/bin/env python
+"""Show protocols seen in packet metadata with counts."""
+from __future__ import print_function
+
+import argparse
+import os
+import sys
+
+from chains.links import packet_meta
+from chains.sources import packet_streamer
+from chains.utils import signal_utils, traffic_counts
+
+
+def packet_chain(iface_name=None, bpf=None, max_packets=10000):
+    """Return a packet metadata stream."""
+    streamer = packet_streamer.PacketStreamer(iface_name=iface_name, bpf=bpf, max_packets=max_packets)
+    meta = packet_meta.PacketMeta()
+
+    meta.link(streamer)
+    return meta.output_stream
+
+
+def run(iface_name=None, bpf=None, max_packets=10000):
+    """Print protocols sorted by packet count."""
+    counts = traffic_counts.count_protocols(packet_chain(iface_name, bpf, max_packets))
+    print('COUNT PROTOCOL')
+    for protocol, count in traffic_counts.sorted_counts(counts):
+        print('%5d %s' % (count, protocol))
+
+
+def my_exit():
+    """Exit on Signal"""
+    print('Goodbye...')
+    sys.exit()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('-bpf', type=str, help='BPF Filter for PacketStream Class')
+    parser.add_argument('-m', '--max-packets', type=int, default=10000, help='How many packets to process (0 for infinity)')
+    parser.add_argument('-p', '--pcap', type=str, help='Specify a pcap file instead of reading from live network interface')
+    args, commands = parser.parse_known_args()
+    if commands:
+        print('Unrecognized args: %s' % commands)
+
+    if args.pcap:
+        args.pcap = os.path.expanduser(args.pcap)
+
+    with signal_utils.signal_catcher(my_exit):
+        run(iface_name=args.pcap, bpf=args.bpf, max_packets=args.max_packets)

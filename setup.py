@@ -1,16 +1,13 @@
-import os
-import sys
-
 from setuptools import setup
 
-# Project Information 
+# Project Information
 dist_name = 'chains'
 package_name = 'chains'
 description = 'Exploratory Python Chained Generator Project'
 with open('README.rst') as f:
     long_description = f.read()
 
-scripts = ['scripts/netwatch', 'scripts/urlwatch', 'scripts/weird_dns']
+scripts = ['scripts/netwatch', 'scripts/urlwatch', 'scripts/weird_dns', 'scripts/external_hosts', 'scripts/protocol_counts']
 packages = ['chains', 'chains.links', 'chains.sinks', 'chains.sources', 'chains.utils']
 
 requirements = ['pcapy', 'dpkt', 'netifaces']
