@@ -2,6 +2,7 @@
 from __future__ import print_function
 import os
 import pcapy
+import time
 
 # Local imports
 from chains.sources import source
@@ -17,9 +18,13 @@ class PacketStreamer(source.Source):
                               open the first available network interface. You can also set this to a filename (iface_name = 'test.pcap')
             bpf (str): BPF (Berkeley Packet Filter http://biot.com/capstats/bpf.html) (defaults to '*')
             max_packets (int): Set the maximum number of packets to yield (default to None)
+            follow_file (bool): Keep polling a pcap file for appended packets after EOF (defaults to False)
+            follow_sleep (float): Sleep interval between follow-file polls in seconds (defaults to 1.0)
+            follow_timeout (float): Maximum seconds to wait for appended packets after EOF (defaults to None)
      """
 
-    def __init__(self, iface_name=None, bpf=None, max_packets=None):
+    def __init__(self, iface_name=None, bpf=None, max_packets=None, follow_file=False, follow_sleep=1.0,
+                 follow_timeout=None):
         """Initialization for PacketStreamer"""
 
         # Call super class init
@@ -35,6 +40,9 @@ class PacketStreamer(source.Source):
         self.iface_name = iface_name
         self.bpf = bpf
         self.max_packets = max_packets
+        self.follow_file = follow_file
+        self.follow_sleep = follow_sleep
+        self.follow_timeout = follow_timeout
         self.pcap = None
         self.output_stream = self.read_interface()
 
@@ -62,40 +70,93 @@ class PacketStreamer(source.Source):
         """
         return self.iface_name and os.path.isfile(self.iface_name)
 
-    def read_interface(self):
-        """Read Packets from the packet capture interface"""
+    def _open_pcap(self):
+        """Open the configured packet source and apply the BPF filter."""
 
-        # Spin up the packet capture
         if self._iface_is_file():
-            self.pcap = pcapy.open_offline(self.iface_name)
+            pcap = pcapy.open_offline(self.iface_name)
         else:
             try:
                 # self.pcap = pcap.pcap(name=self.iface_name, promisc=True, immediate=True)
                 #   snaplen (maximum number of bytes to capture _per_packet_)
                 #   promiscious mode (1 for true)
                 #   timeout (in milliseconds)
-                self.pcap = pcapy.open_live(self.iface_name, 65536, 1, 0)
+                pcap = pcapy.open_live(self.iface_name, 65536, 1, 0)
             except OSError:
                 try:
                     logger.warning('Could not get promisc mode, turning flag off')
-                    self.pcap = pcapy.open_live(self.iface_name, 65536, 0, 0)
+                    pcap = pcapy.open_live(self.iface_name, 65536, 0, 0)
                 except OSError:
                     log_utils.panic('Could no open interface with any options (may need to be sudo)')
 
         # Add the BPF if it's specified
         if self.bpf:
-            self.pcap.setfilter(self.bpf)
+            pcap.setfilter(self.bpf)
+        return pcap
+
+    def _wait_for_file_update(self, last_size):
+        """Wait until a followed pcap file grows or is replaced/truncated."""
+
+        start_time = time.time()
+        while True:
+            try:
+                current_size = os.path.getsize(self.iface_name)
+            except OSError:
+                return False
+
+            if current_size != last_size:
+                return True
+
+            if self.follow_timeout is not None and time.time() - start_time >= self.follow_timeout:
+                return False
+
+            time.sleep(self.follow_sleep)
+
+    def _skip_packets(self, packets_to_skip):
+        """Skip packets already emitted before reopening a followed pcap file."""
+
+        skipped = 0
+        while skipped < packets_to_skip:
+            try:
+                header, _ = self.pcap.next()
+            except pcapy.PcapError:
+                break
+            if not header:
+                break
+            skipped += 1
+
+    def read_interface(self):
+        """Read Packets from the packet capture interface"""
+
+        # Spin up the packet capture
+        self.pcap = self._open_pcap()
         print('listening on %s: %s' % (self.iface_name, self.bpf))
 
         # For each packet in the pcap process the contents
         _packets = 0
+        _last_file_size = os.path.getsize(self.iface_name) if self._iface_is_file() else None
         while True:
             # Grab the next header and packet buffer
-            header, raw_buf = self.pcap.next()
+            try:
+                header, raw_buf = self.pcap.next()
+            except pcapy.PcapError:
+                header, raw_buf = None, None
 
             # If we don't get a packet header break out of the loop
             if not header:
-                break
+                if not self.follow_file or not self._iface_is_file():
+                    break
+                if not self._wait_for_file_update(_last_file_size):
+                    break
+
+                current_file_size = os.path.getsize(self.iface_name)
+                if current_file_size < _last_file_size:
+                    _packets = 0
+                _last_file_size = current_file_size
+
+                self.pcap = self._open_pcap()
+                self._skip_packets(_packets)
+                continue
 
             # Extract the timestamp from the header and yield the packet
             seconds, micro_sec = header.getts()

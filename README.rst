@@ -50,6 +50,11 @@ Want to go to coffee shop and see http(s) requests floating about?
    TLSRecord(length=64, version=771, type=22, data="l\xd0\xce\x96\xf5\x1a\xf8\xcf\xcc\x1...
    TLSRecord(length=560, version=771, type=23, data='\x1d\x942K\xfb\x87\x19v\xba\x13\x14...
 
+Want to process a pcap file that another process is still appending to?
+::
+
+   $ python examples/simple_packet_print.py --pcap liveupdating.pcap --follow --max-packets 0
+
 Documentation
 -------------
 
